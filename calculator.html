@@ -1,0 +1,540 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Monitor Latency Calculator</title>
+<style>
+  :root {
+    --bg: #000;
+    --fg: #00ff66;
+    --accent: #ff3366;
+    --muted: #888;
+    --panel-bg: #141414;
+    --panel-fg: #eaeaea;
+    --panel-border: #333;
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    min-height: 100%;
+    background: var(--bg);
+    color: var(--panel-fg);
+    font-family: -apple-system, 'Segoe UI', Tahoma, sans-serif;
+    font-size: 14px;
+  }
+
+  .wrap {
+    max-width: 900px;
+    margin: 0 auto;
+    padding: 28px 24px 60px;
+  }
+
+  header {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 16px;
+    margin-bottom: 8px;
+    flex-wrap: wrap;
+  }
+  header h1 {
+    font-family: 'Consolas', 'Courier New', monospace;
+    color: var(--fg);
+    font-size: 22px;
+    margin: 0;
+    text-shadow: 0 0 12px rgba(0,255,102,0.25);
+  }
+  header a {
+    color: var(--accent);
+    text-decoration: none;
+    font-size: 13px;
+    border: 1px solid var(--panel-border);
+    border-radius: 6px;
+    padding: 4px 10px;
+  }
+  header a:hover { background: #1a1a1a; }
+
+  .lede {
+    color: var(--muted);
+    margin: 0 0 20px;
+    font-size: 13px;
+    line-height: 1.5;
+  }
+  .lede code {
+    color: var(--fg);
+    background: #0e0e0e;
+    padding: 1px 5px;
+    border-radius: 3px;
+    font-size: 12px;
+  }
+
+  section {
+    background: var(--panel-bg);
+    border: 1px solid var(--panel-border);
+    border-radius: 10px;
+    padding: 16px 18px;
+    margin-bottom: 16px;
+  }
+  section h2 {
+    margin: 0 0 12px;
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+
+  .controls {
+    display: flex;
+    gap: 14px;
+    align-items: center;
+    flex-wrap: wrap;
+    margin-bottom: 14px;
+  }
+  .controls label {
+    color: #ccc;
+    font-size: 13px;
+  }
+  .controls select {
+    background: #0e0e0e;
+    color: var(--panel-fg);
+    border: 1px solid var(--panel-border);
+    border-radius: 5px;
+    padding: 4px 8px;
+    font-size: 13px;
+  }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+  }
+  th, td {
+    padding: 8px 6px;
+    text-align: left;
+    border-bottom: 1px solid #222;
+    vertical-align: middle;
+  }
+  th {
+    color: var(--muted);
+    font-weight: 600;
+    font-size: 11px;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+  td.label-cell { width: 130px; }
+  td.input-cell { width: auto; }
+  td.parsed-cell { width: 130px; color: var(--fg); font-family: 'Consolas', monospace; font-size: 13px; }
+  td.diff-cell {
+    width: 130px;
+    color: var(--accent);
+    font-family: 'Consolas', monospace;
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+  }
+  td.diff-cell.ref { color: var(--fg); }
+  td.action-cell { width: 40px; text-align: right; }
+
+  input.label-input, input.ts-input {
+    width: 100%;
+    background: #0e0e0e;
+    color: var(--panel-fg);
+    border: 1px solid var(--panel-border);
+    border-radius: 5px;
+    padding: 6px 8px;
+    font-family: 'Consolas', 'Courier New', monospace;
+    font-size: 14px;
+  }
+  input.label-input {
+    font-family: inherit;
+    font-size: 13px;
+  }
+  input.ts-input.invalid {
+    border-color: #ff5555;
+    color: #ff8888;
+  }
+
+  button {
+    background: #1a1a1a;
+    color: var(--panel-fg);
+    border: 1px solid var(--panel-border);
+    border-radius: 6px;
+    padding: 6px 12px;
+    cursor: pointer;
+    font-size: 13px;
+    font-family: inherit;
+  }
+  button:hover { background: #262626; }
+  button.primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #fff;
+  }
+  button.primary:hover { background: #e02a5c; }
+  button.icon {
+    padding: 4px 8px;
+    background: transparent;
+    color: var(--muted);
+  }
+  button.icon:hover { color: #ff5555; background: transparent; }
+
+  .actions-row {
+    display: flex;
+    gap: 8px;
+    margin-top: 12px;
+    flex-wrap: wrap;
+  }
+
+  .summary {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 12px;
+  }
+  .stat {
+    background: #0e0e0e;
+    border: 1px solid var(--panel-border);
+    border-radius: 8px;
+    padding: 12px 14px;
+  }
+  .stat .label {
+    color: var(--muted);
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    margin-bottom: 4px;
+  }
+  .stat .value {
+    color: var(--fg);
+    font-family: 'Consolas', 'Courier New', monospace;
+    font-size: 22px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+  .stat .value.accent { color: var(--accent); }
+  .stat .sub {
+    color: var(--muted);
+    font-size: 11px;
+    margin-top: 2px;
+    font-family: 'Consolas', monospace;
+  }
+
+  .empty {
+    color: var(--muted);
+    font-size: 13px;
+    text-align: center;
+    padding: 12px 0;
+  }
+</style>
+</head>
+<body>
+
+<div class="wrap">
+  <header>
+    <h1>Monitor Latency Calculator</h1>
+    <a href="index.html">← Back to timer</a>
+  </header>
+
+  <p class="lede">
+    Paste timestamps captured from each monitor (same camera frame). Supported formats:
+    <code>MM:SS.mmm</code>, <code>HH:MM:SS.mmm</code>, plain ms (<code>12345</code>),
+    or frame count. Differences are computed against the earliest value.
+  </p>
+
+  <section>
+    <h2>Inputs</h2>
+    <div class="controls">
+      <label>
+        Format:
+        <select id="format">
+          <option value="auto">Auto-detect</option>
+          <option value="elapsed">Elapsed (MM:SS.mmm)</option>
+          <option value="clock">Wall clock (HH:MM:SS.mmm)</option>
+          <option value="ms">Milliseconds</option>
+          <option value="frame">Frame count</option>
+        </select>
+      </label>
+      <label>
+        Frame rate (for frame mode):
+        <select id="fps">
+          <option value="60">60 fps</option>
+          <option value="120">120 fps</option>
+          <option value="144">144 fps</option>
+          <option value="165">165 fps</option>
+          <option value="240">240 fps</option>
+          <option value="30">30 fps</option>
+        </select>
+      </label>
+    </div>
+
+    <table>
+      <thead>
+        <tr>
+          <th>Label</th>
+          <th>Timestamp</th>
+          <th>Parsed (ms)</th>
+          <th>Δ vs earliest</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody id="rows"></tbody>
+    </table>
+
+    <div class="actions-row">
+      <button id="add-row">+ Add monitor</button>
+      <button id="clear-all">Clear all</button>
+    </div>
+  </section>
+
+  <section>
+    <h2>Result</h2>
+    <div id="summary" class="summary"></div>
+    <div id="empty-summary" class="empty">Enter at least two timestamps to see differences.</div>
+  </section>
+</div>
+
+<script>
+(() => {
+  const rowsEl    = document.getElementById('rows');
+  const formatEl  = document.getElementById('format');
+  const fpsEl     = document.getElementById('fps');
+  const summaryEl = document.getElementById('summary');
+  const emptyEl   = document.getElementById('empty-summary');
+  const addBtn    = document.getElementById('add-row');
+  const clearBtn  = document.getElementById('clear-all');
+
+  const STORAGE_KEY = 'monitorLatencyCalculator';
+
+  // Parse a timestamp string into milliseconds based on format.
+  // Returns { ms: number, format: string } or { error: string }.
+  function parseTimestamp(raw, mode, fps) {
+    const s = String(raw).trim();
+    if (!s) return { empty: true };
+
+    // Auto-detect
+    let detected = mode;
+    if (mode === 'auto') {
+      if (/^\d+$/.test(s)) {
+        // Heuristic: pure integers <= 9999999 ambiguous between ms and frames.
+        // Default to ms for auto. User can switch.
+        detected = 'ms';
+      } else if (/^\d{1,2}:\d{2}:\d{2}([.,]\d{1,3})?$/.test(s)) {
+        detected = 'clock';
+      } else if (/^\d{1,3}:\d{2}([.,]\d{1,3})?$/.test(s)) {
+        detected = 'elapsed';
+      } else {
+        return { error: 'unrecognized' };
+      }
+    }
+
+    try {
+      if (detected === 'ms') {
+        const n = Number(s);
+        if (!Number.isFinite(n)) return { error: 'not a number' };
+        return { ms: n, format: 'ms' };
+      }
+      if (detected === 'frame') {
+        const n = Number(s);
+        if (!Number.isFinite(n)) return { error: 'not a number' };
+        return { ms: (n / fps) * 1000, format: 'frame' };
+      }
+      if (detected === 'elapsed') {
+        const m = s.replace(',', '.').match(/^(\d{1,3}):(\d{2})(?:[.](\d{1,3}))?$/);
+        if (!m) return { error: 'expected MM:SS.mmm' };
+        const min = +m[1], sec = +m[2], frac = m[3] || '0';
+        if (sec >= 60) return { error: 'seconds >= 60' };
+        const ms = padFracToMs(frac);
+        return { ms: min * 60000 + sec * 1000 + ms, format: 'elapsed' };
+      }
+      if (detected === 'clock') {
+        const m = s.replace(',', '.').match(/^(\d{1,2}):(\d{2}):(\d{2})(?:[.](\d{1,3}))?$/);
+        if (!m) return { error: 'expected HH:MM:SS.mmm' };
+        const h = +m[1], mn = +m[2], sec = +m[3], frac = m[4] || '0';
+        if (mn >= 60 || sec >= 60) return { error: 'minutes/seconds >= 60' };
+        const ms = padFracToMs(frac);
+        return { ms: h * 3600000 + mn * 60000 + sec * 1000 + ms, format: 'clock' };
+      }
+    } catch (e) {
+      return { error: e.message };
+    }
+    return { error: 'unrecognized' };
+  }
+
+  // "12" -> 120ms, "123" -> 123ms, "1" -> 100ms
+  function padFracToMs(frac) {
+    return Math.round(parseInt(frac.padEnd(3, '0').slice(0, 3), 10));
+  }
+
+  function formatMs(ms) {
+    const sign = ms < 0 ? '-' : '';
+    const v = Math.abs(ms);
+    if (v >= 1000) return `${sign}${(v / 1000).toFixed(3)} s`;
+    return `${sign}${v.toFixed(2)} ms`;
+  }
+
+  // Save / load state
+  function getState() {
+    const items = [];
+    rowsEl.querySelectorAll('tr').forEach(tr => {
+      items.push({
+        label: tr.querySelector('.label-input').value,
+        value: tr.querySelector('.ts-input').value,
+      });
+    });
+    return {
+      format: formatEl.value,
+      fps: fpsEl.value,
+      items,
+    };
+  }
+  function save() {
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(getState())); } catch (e) {}
+  }
+  function load() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return null;
+      return JSON.parse(raw);
+    } catch (e) { return null; }
+  }
+
+  function makeRow(label = '', value = '') {
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td class="label-cell"><input class="label-input" type="text" placeholder="Monitor" value="${escapeHtml(label)}"></td>
+      <td class="input-cell"><input class="ts-input" type="text" spellcheck="false" placeholder="00:00.000" value="${escapeHtml(value)}"></td>
+      <td class="parsed-cell"></td>
+      <td class="diff-cell"></td>
+      <td class="action-cell"><button class="icon remove" title="Remove">×</button></td>
+    `;
+    tr.querySelector('.ts-input').addEventListener('input', recompute);
+    tr.querySelector('.label-input').addEventListener('input', save);
+    tr.querySelector('.remove').addEventListener('click', () => {
+      tr.remove();
+      recompute();
+    });
+    rowsEl.appendChild(tr);
+    return tr;
+  }
+
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, c => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[c]));
+  }
+
+  function recompute() {
+    const mode = formatEl.value;
+    const fps  = parseFloat(fpsEl.value) || 60;
+    const rows = Array.from(rowsEl.querySelectorAll('tr'));
+
+    const parsed = rows.map(tr => {
+      const inputEl  = tr.querySelector('.ts-input');
+      const parsedEl = tr.querySelector('.parsed-cell');
+      const diffEl   = tr.querySelector('.diff-cell');
+      diffEl.classList.remove('ref');
+
+      const result = parseTimestamp(inputEl.value, mode, fps);
+      inputEl.classList.toggle('invalid', !!result.error);
+
+      if (result.empty || result.error) {
+        parsedEl.textContent = result.error ? `⚠ ${result.error}` : '';
+        diffEl.textContent = '';
+        return null;
+      }
+      parsedEl.textContent = `${result.ms.toFixed(2)} ms`;
+      return { tr, ms: result.ms, diffEl, label: tr.querySelector('.label-input').value };
+    });
+
+    const valid = parsed.filter(Boolean);
+
+    if (valid.length === 0) {
+      summaryEl.innerHTML = '';
+      emptyEl.style.display = '';
+      save();
+      return;
+    }
+
+    const minMs = Math.min(...valid.map(v => v.ms));
+    const maxMs = Math.max(...valid.map(v => v.ms));
+    const spread = maxMs - minMs;
+
+    valid.forEach(v => {
+      const d = v.ms - minMs;
+      v.diffEl.textContent = d === 0 ? '— (earliest)' : `+${formatMs(d)}`;
+      if (d === 0) v.diffEl.classList.add('ref');
+    });
+
+    if (valid.length < 2) {
+      summaryEl.innerHTML = '';
+      emptyEl.style.display = '';
+    } else {
+      emptyEl.style.display = 'none';
+      const sorted = [...valid].sort((a, b) => a.ms - b.ms);
+      const earliest = sorted[0];
+      const latest = sorted[sorted.length - 1];
+      const mean = valid.reduce((s, v) => s + v.ms, 0) / valid.length;
+      const stddev = Math.sqrt(
+        valid.reduce((s, v) => s + (v.ms - mean) ** 2, 0) / valid.length
+      );
+      const frameMs = 1000 / fps;
+
+      summaryEl.innerHTML = `
+        <div class="stat">
+          <div class="label">Max spread (latency)</div>
+          <div class="value accent">${formatMs(spread)}</div>
+          <div class="sub">≈ ${(spread / frameMs).toFixed(2)} frames @ ${fps} fps</div>
+        </div>
+        <div class="stat">
+          <div class="label">Earliest</div>
+          <div class="value">${escapeHtml(earliest.label || '—')}</div>
+          <div class="sub">${earliest.ms.toFixed(2)} ms</div>
+        </div>
+        <div class="stat">
+          <div class="label">Latest</div>
+          <div class="value">${escapeHtml(latest.label || '—')}</div>
+          <div class="sub">${latest.ms.toFixed(2)} ms</div>
+        </div>
+        <div class="stat">
+          <div class="label">Std deviation</div>
+          <div class="value">${formatMs(stddev)}</div>
+          <div class="sub">n = ${valid.length}</div>
+        </div>
+      `;
+    }
+
+    save();
+  }
+
+  function clearAll() {
+    rowsEl.innerHTML = '';
+    for (let i = 0; i < 2; i++) makeRow(`Monitor ${i + 1}`, '');
+    recompute();
+  }
+
+  // Wire up controls
+  addBtn.addEventListener('click', () => {
+    const n = rowsEl.children.length + 1;
+    makeRow(`Monitor ${n}`, '');
+    recompute();
+  });
+  clearBtn.addEventListener('click', clearAll);
+  formatEl.addEventListener('change', () => { recompute(); });
+  fpsEl.addEventListener('change', () => { recompute(); });
+
+  // Init: restore state or start with 2 empty rows
+  const saved = load();
+  if (saved && Array.isArray(saved.items) && saved.items.length) {
+    if (saved.format) formatEl.value = saved.format;
+    if (saved.fps)    fpsEl.value = saved.fps;
+    saved.items.forEach(it => makeRow(it.label || '', it.value || ''));
+  } else {
+    makeRow('Monitor 1', '');
+    makeRow('Monitor 2', '');
+  }
+  recompute();
+})();
+</script>
+</body>
+</html>
