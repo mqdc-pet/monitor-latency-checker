@@ -1,0 +1,544 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Monitor Latency Checker</title>
+<style>
+  :root {
+    --bg: #000;
+    --fg: #00ff66;
+    --accent: #ff3366;
+    --panel-bg: rgba(20, 20, 20, 0.92);
+    --panel-fg: #eaeaea;
+    --panel-border: #333;
+    --font-size: 96px;
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    background: var(--bg);
+    color: var(--fg);
+    font-family: 'Consolas', 'Courier New', monospace;
+    overflow: hidden;
+    user-select: none;
+  }
+
+  body.hide-cursor { cursor: none; }
+
+  #stage {
+    width: 100vw;
+    height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: space-around;
+    position: relative;
+  }
+
+  #stage.grid {
+    display: grid;
+    align-items: center;
+    justify-items: center;
+  }
+
+  .timer {
+    font-size: var(--font-size);
+    font-weight: 700;
+    line-height: 1;
+    letter-spacing: 0.04em;
+    color: var(--fg);
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    text-shadow: 0 0 12px rgba(0,255,102,0.25);
+  }
+
+  .timer .ms {
+    color: var(--accent);
+  }
+
+  /* Sweep bar across the full width — useful as visual sync reference */
+  #sweep {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 6px;
+    height: 100%;
+    background: var(--accent);
+    box-shadow: 0 0 18px var(--accent);
+    pointer-events: none;
+    display: none;
+  }
+  body.show-sweep #sweep { display: block; }
+
+  /* Frame flicker square — alternates black/white every frame for shutter sync */
+  #flicker {
+    position: absolute;
+    bottom: 16px;
+    right: 16px;
+    width: 80px;
+    height: 80px;
+    background: #fff;
+    border: 2px solid #888;
+    display: none;
+  }
+  body.show-flicker #flicker { display: block; }
+
+  /* Panel */
+  #panel {
+    position: fixed;
+    top: 14px;
+    left: 14px;
+    background: var(--panel-bg);
+    color: var(--panel-fg);
+    border: 1px solid var(--panel-border);
+    border-radius: 10px;
+    padding: 14px 16px;
+    font-family: -apple-system, 'Segoe UI', Tahoma, sans-serif;
+    font-size: 13px;
+    min-width: 280px;
+    max-width: 340px;
+    backdrop-filter: blur(6px);
+    z-index: 10;
+    box-shadow: 0 6px 24px rgba(0,0,0,0.6);
+  }
+
+  #panel.collapsed .panel-body { display: none; }
+
+  .panel-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 10px;
+  }
+  .panel-header h1 {
+    font-size: 14px;
+    margin: 0;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+  }
+  .panel-header button {
+    background: transparent;
+    color: var(--panel-fg);
+    border: 1px solid var(--panel-border);
+    border-radius: 6px;
+    padding: 2px 8px;
+    cursor: pointer;
+    font-size: 12px;
+  }
+  .panel-header button:hover { background: rgba(255,255,255,0.08); }
+
+  .row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin: 8px 0;
+  }
+  .row label {
+    flex: 0 0 110px;
+    color: #bbb;
+  }
+  .row input[type="range"] {
+    flex: 1;
+    accent-color: var(--accent);
+  }
+  .row input[type="number"] {
+    width: 64px;
+    background: #111;
+    color: var(--panel-fg);
+    border: 1px solid var(--panel-border);
+    border-radius: 4px;
+    padding: 3px 6px;
+    font-family: inherit;
+    font-size: 12px;
+  }
+  .row input[type="color"] {
+    width: 36px;
+    height: 24px;
+    background: transparent;
+    border: 1px solid var(--panel-border);
+    border-radius: 4px;
+    cursor: pointer;
+    padding: 0;
+  }
+  .row select {
+    flex: 1;
+    background: #111;
+    color: var(--panel-fg);
+    border: 1px solid var(--panel-border);
+    border-radius: 4px;
+    padding: 3px 6px;
+    font-size: 12px;
+  }
+  .row .val {
+    flex: 0 0 50px;
+    text-align: right;
+    color: var(--accent);
+    font-variant-numeric: tabular-nums;
+    font-size: 12px;
+  }
+  .checks {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px 12px;
+    margin-top: 8px;
+  }
+  .checks label {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: #ddd;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .actions {
+    display: flex;
+    gap: 8px;
+    margin-top: 10px;
+    flex-wrap: wrap;
+  }
+  .actions button {
+    flex: 1;
+    background: #1a1a1a;
+    color: var(--panel-fg);
+    border: 1px solid var(--panel-border);
+    border-radius: 6px;
+    padding: 6px 10px;
+    cursor: pointer;
+    font-size: 12px;
+  }
+  .actions button:hover { background: #262626; }
+  .actions button.primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #fff;
+  }
+  .hint {
+    margin-top: 8px;
+    font-size: 11px;
+    color: #888;
+    line-height: 1.4;
+  }
+  .hint kbd {
+    background: #222;
+    border: 1px solid #444;
+    border-radius: 3px;
+    padding: 0 4px;
+    font-size: 10px;
+    font-family: monospace;
+  }
+</style>
+</head>
+<body>
+
+<div id="stage"></div>
+<div id="sweep"></div>
+<div id="flicker"></div>
+
+<div id="panel">
+  <div class="panel-header">
+    <h1>Monitor Latency Checker</h1>
+    <button id="toggle-panel" title="Collapse (H)">−</button>
+  </div>
+  <div class="panel-body">
+    <div class="row">
+      <label>Timers</label>
+      <input type="range" id="count" min="1" max="12" step="1" value="5">
+      <span class="val" id="count-val">5</span>
+    </div>
+    <div class="row">
+      <label>Font size</label>
+      <input type="range" id="font-size" min="24" max="320" step="4" value="120">
+      <span class="val" id="font-size-val">120</span>
+    </div>
+    <div class="row">
+      <label>Layout</label>
+      <select id="layout">
+        <option value="row">Single row (wide)</option>
+        <option value="grid">Grid</option>
+        <option value="center">Center only</option>
+      </select>
+    </div>
+    <div class="row">
+      <label>Format</label>
+      <select id="format">
+        <option value="ms">Elapsed ms (running)</option>
+        <option value="clock">Wall clock HH:MM:SS.mmm</option>
+        <option value="frame">Frame counter</option>
+      </select>
+    </div>
+    <div class="row">
+      <label>Text color</label>
+      <input type="color" id="fg" value="#00ff66">
+      <label style="flex:0 0 auto; padding-left:8px;">BG</label>
+      <input type="color" id="bg" value="#000000">
+    </div>
+    <div class="row">
+      <label>Accent (ms)</label>
+      <input type="color" id="accent" value="#ff3366">
+    </div>
+    <div class="checks">
+      <label><input type="checkbox" id="sweep-toggle"> Sweep bar</label>
+      <label><input type="checkbox" id="flicker-toggle"> Frame flicker</label>
+      <label><input type="checkbox" id="hide-cursor" checked> Hide cursor</label>
+      <label><input type="checkbox" id="invert"> Invert (white→black)</label>
+    </div>
+    <div class="actions">
+      <button id="reset">Reset timer</button>
+      <button id="fullscreen" class="primary">Fullscreen</button>
+    </div>
+    <div class="hint">
+      <kbd>Space</kbd> reset · <kbd>F</kbd> fullscreen · <kbd>H</kbd> hide panel ·
+      <kbd>+</kbd>/<kbd>-</kbd> font · <kbd>[</kbd>/<kbd>]</kbd> timers
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const stage = document.getElementById('stage');
+  const sweep = document.getElementById('sweep');
+  const panel = document.getElementById('panel');
+  const root = document.documentElement;
+
+  const ctrl = {
+    count: document.getElementById('count'),
+    countVal: document.getElementById('count-val'),
+    fontSize: document.getElementById('font-size'),
+    fontSizeVal: document.getElementById('font-size-val'),
+    layout: document.getElementById('layout'),
+    format: document.getElementById('format'),
+    fg: document.getElementById('fg'),
+    bg: document.getElementById('bg'),
+    accent: document.getElementById('accent'),
+    sweep: document.getElementById('sweep-toggle'),
+    flicker: document.getElementById('flicker-toggle'),
+    hideCursor: document.getElementById('hide-cursor'),
+    invert: document.getElementById('invert'),
+    reset: document.getElementById('reset'),
+    fullscreen: document.getElementById('fullscreen'),
+    togglePanel: document.getElementById('toggle-panel'),
+  };
+
+  let timers = [];
+  let startTime = performance.now();
+  let frame = 0;
+
+  const STORAGE_KEY = 'monitorLatencyCheckerSettings';
+
+  function saveSettings() {
+    const s = {
+      count: ctrl.count.value,
+      fontSize: ctrl.fontSize.value,
+      layout: ctrl.layout.value,
+      format: ctrl.format.value,
+      fg: ctrl.fg.value,
+      bg: ctrl.bg.value,
+      accent: ctrl.accent.value,
+      sweep: ctrl.sweep.checked,
+      flicker: ctrl.flicker.checked,
+      hideCursor: ctrl.hideCursor.checked,
+      invert: ctrl.invert.checked,
+    };
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(s)); } catch(e) {}
+  }
+
+  function loadSettings() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return;
+      const s = JSON.parse(raw);
+      if (s.count != null)      ctrl.count.value = s.count;
+      if (s.fontSize != null)   ctrl.fontSize.value = s.fontSize;
+      if (s.layout)             ctrl.layout.value = s.layout;
+      if (s.format)             ctrl.format.value = s.format;
+      if (s.fg)                 ctrl.fg.value = s.fg;
+      if (s.bg)                 ctrl.bg.value = s.bg;
+      if (s.accent)             ctrl.accent.value = s.accent;
+      ctrl.sweep.checked      = !!s.sweep;
+      ctrl.flicker.checked    = !!s.flicker;
+      ctrl.hideCursor.checked = s.hideCursor !== false;
+      ctrl.invert.checked     = !!s.invert;
+    } catch(e) {}
+  }
+
+  function buildTimers() {
+    const n = parseInt(ctrl.count.value, 10);
+    const layout = ctrl.layout.value;
+    stage.innerHTML = '';
+    timers = [];
+
+    let count = n;
+    if (layout === 'center') count = 1;
+
+    if (layout === 'grid') {
+      stage.classList.add('grid');
+      const cols = Math.ceil(Math.sqrt(count));
+      const rows = Math.ceil(count / cols);
+      stage.style.gridTemplateColumns = `repeat(${cols}, 1fr)`;
+      stage.style.gridTemplateRows = `repeat(${rows}, 1fr)`;
+    } else {
+      stage.classList.remove('grid');
+      stage.style.gridTemplateColumns = '';
+      stage.style.gridTemplateRows = '';
+    }
+
+    for (let i = 0; i < count; i++) {
+      const t = document.createElement('div');
+      t.className = 'timer';
+      stage.appendChild(t);
+      timers.push(t);
+    }
+    ctrl.countVal.textContent = layout === 'center' ? '1' : n;
+  }
+
+  function applyStyle() {
+    root.style.setProperty('--fg', ctrl.fg.value);
+    root.style.setProperty('--bg', ctrl.bg.value);
+    root.style.setProperty('--accent', ctrl.accent.value);
+    root.style.setProperty('--font-size', ctrl.fontSize.value + 'px');
+    ctrl.fontSizeVal.textContent = ctrl.fontSize.value;
+
+    document.body.classList.toggle('show-sweep', ctrl.sweep.checked);
+    document.body.classList.toggle('show-flicker', ctrl.flicker.checked);
+    document.body.classList.toggle('hide-cursor', ctrl.hideCursor.checked);
+
+    if (ctrl.invert.checked) {
+      root.style.setProperty('--bg', '#ffffff');
+      root.style.setProperty('--fg', '#000000');
+    }
+  }
+
+  function pad(n, w) { return String(n).padStart(w, '0'); }
+
+  function formatElapsed(ms) {
+    const total = Math.floor(ms);
+    const m = Math.floor(total / 60000);
+    const s = Math.floor((total % 60000) / 1000);
+    const mms = total % 1000;
+    return `<span>${pad(m,2)}:${pad(s,2)}.</span><span class="ms">${pad(mms,3)}</span>`;
+  }
+
+  function formatClock(now) {
+    const d = new Date(now);
+    return `<span>${pad(d.getHours(),2)}:${pad(d.getMinutes(),2)}:${pad(d.getSeconds(),2)}.</span>` +
+           `<span class="ms">${pad(d.getMilliseconds(),3)}</span>`;
+  }
+
+  function formatFrame(f) {
+    return `<span class="ms">${pad(f,6)}</span>`;
+  }
+
+  let lastFrameWhite = false;
+  const flickerEl = document.getElementById('flicker');
+
+  function loop() {
+    const now = performance.now();
+    const elapsed = now - startTime;
+    const wall = Date.now();
+    frame++;
+
+    let html;
+    switch (ctrl.format.value) {
+      case 'clock': html = formatClock(wall); break;
+      case 'frame': html = formatFrame(frame); break;
+      default:      html = formatElapsed(elapsed);
+    }
+
+    for (const t of timers) {
+      t.innerHTML = html;
+    }
+
+    // Sweep bar — full pass every 1000 ms across viewport width
+    if (ctrl.sweep.checked) {
+      const w = window.innerWidth;
+      const pos = ((elapsed % 1000) / 1000) * w;
+      sweep.style.transform = `translateX(${pos}px)`;
+    }
+
+    // Frame flicker — alternates each frame
+    if (ctrl.flicker.checked) {
+      lastFrameWhite = !lastFrameWhite;
+      flickerEl.style.background = lastFrameWhite ? '#fff' : '#000';
+    }
+
+    requestAnimationFrame(loop);
+  }
+
+  function reset() {
+    startTime = performance.now();
+    frame = 0;
+  }
+
+  function toggleFullscreen() {
+    if (!document.fullscreenElement) {
+      document.documentElement.requestFullscreen?.();
+    } else {
+      document.exitFullscreen?.();
+    }
+  }
+
+  // Wire up controls
+  ctrl.count.addEventListener('input', () => { buildTimers(); saveSettings(); });
+  ctrl.fontSize.addEventListener('input', () => { applyStyle(); saveSettings(); });
+  ctrl.layout.addEventListener('change', () => { buildTimers(); saveSettings(); });
+  ctrl.format.addEventListener('change', saveSettings);
+  ctrl.fg.addEventListener('input', () => { applyStyle(); saveSettings(); });
+  ctrl.bg.addEventListener('input', () => { applyStyle(); saveSettings(); });
+  ctrl.accent.addEventListener('input', () => { applyStyle(); saveSettings(); });
+  ctrl.sweep.addEventListener('change', () => { applyStyle(); saveSettings(); });
+  ctrl.flicker.addEventListener('change', () => { applyStyle(); saveSettings(); });
+  ctrl.hideCursor.addEventListener('change', () => { applyStyle(); saveSettings(); });
+  ctrl.invert.addEventListener('change', () => { applyStyle(); saveSettings(); });
+  ctrl.reset.addEventListener('click', reset);
+  ctrl.fullscreen.addEventListener('click', toggleFullscreen);
+  ctrl.togglePanel.addEventListener('click', () => {
+    panel.classList.toggle('collapsed');
+    ctrl.togglePanel.textContent = panel.classList.contains('collapsed') ? '+' : '−';
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+    switch (e.key) {
+      case ' ':
+        e.preventDefault();
+        reset();
+        break;
+      case 'f': case 'F':
+        toggleFullscreen();
+        break;
+      case 'h': case 'H':
+        panel.classList.toggle('collapsed');
+        ctrl.togglePanel.textContent = panel.classList.contains('collapsed') ? '+' : '−';
+        break;
+      case '+': case '=':
+        ctrl.fontSize.value = Math.min(parseInt(ctrl.fontSize.value, 10) + 8, parseInt(ctrl.fontSize.max, 10));
+        applyStyle(); saveSettings();
+        break;
+      case '-': case '_':
+        ctrl.fontSize.value = Math.max(parseInt(ctrl.fontSize.value, 10) - 8, parseInt(ctrl.fontSize.min, 10));
+        applyStyle(); saveSettings();
+        break;
+      case ']':
+        ctrl.count.value = Math.min(parseInt(ctrl.count.value, 10) + 1, parseInt(ctrl.count.max, 10));
+        buildTimers(); saveSettings();
+        break;
+      case '[':
+        ctrl.count.value = Math.max(parseInt(ctrl.count.value, 10) - 1, parseInt(ctrl.count.min, 10));
+        buildTimers(); saveSettings();
+        break;
+    }
+  });
+
+  loadSettings();
+  applyStyle();
+  buildTimers();
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
