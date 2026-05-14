@@ -1,0 +1,599 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Latency Sweep — Video Call Ping</title>
+<style>
+  :root {
+    --bg: #050505;
+    --fg: #eaeaea;
+    --muted: #888;
+    --accent: #ffffff;
+    --panel-bg: rgba(18, 18, 18, 0.92);
+    --panel-border: #2a2a2a;
+    --readout-size: 200px;
+    --tick-size: 11px;
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    background: var(--bg);
+    color: var(--fg);
+    font-family: 'Consolas', 'Courier New', monospace;
+    overflow: hidden;
+    user-select: none;
+  }
+  body.hide-cursor { cursor: none; }
+
+  #stage {
+    position: relative;
+    width: 100vw;
+    height: 100vh;
+  }
+
+  /* The gradient bar — 10 hard color blocks, each = period/10 ms.
+     Hard blocks make a single video frame decodable to the nearest 100ms;
+     the indicator line resolves finer offsets. Full-screen so the indicator
+     is impossible to miss in a video feed. */
+  #bar-wrap {
+    position: absolute;
+    inset: 0;
+  }
+
+  #bar {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(
+      to right,
+      #ff1744 0%, #ff1744 10%,
+      #ff8a00 10%, #ff8a00 20%,
+      #ffd600 20%, #ffd600 30%,
+      #76ff03 30%, #76ff03 40%,
+      #00e676 40%, #00e676 50%,
+      #00e5ff 50%, #00e5ff 60%,
+      #2979ff 60%, #2979ff 70%,
+      #7c4dff 70%, #7c4dff 80%,
+      #d500f9 80%, #d500f9 90%,
+      #ff4081 90%, #ff4081 100%
+    );
+    box-shadow: 0 8px 32px rgba(0,0,0,0.6) inset, 0 8px 32px rgba(0,0,0,0.5);
+  }
+
+  /* Vertical indicator that sweeps across the bar — high-contrast so a single
+     video frame can be read by eye. */
+  #indicator {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 4px;
+    height: 100%;
+    background: #fff;
+    box-shadow:
+      0 0 0 2px rgba(0,0,0,0.85),
+      0 0 14px rgba(255,255,255,0.9);
+    transform: translateX(-2px);
+    will-change: transform;
+    pointer-events: none;
+  }
+
+  /* Optional echo indicator — where my sweep is "supposed to be" on the
+     other side after the configured latency estimate. Helps eyeball ping. */
+  #echo {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 3px;
+    height: 100%;
+    background: #000;
+    box-shadow:
+      0 0 0 2px rgba(255,255,255,0.9),
+      0 0 10px rgba(0,0,0,0.9);
+    transform: translateX(-1.5px);
+    will-change: transform;
+    pointer-events: none;
+    display: none;
+  }
+  body.show-echo #echo { display: block; }
+
+  /* Tick labels along the bottom of the bar */
+  #ticks {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: calc(var(--tick-size) * 1.8);
+    pointer-events: none;
+    font-size: var(--tick-size);
+    color: rgba(255,255,255,0.92);
+    font-family: 'Consolas', monospace;
+    text-shadow: 0 0 4px rgba(0,0,0,0.9);
+  }
+  #ticks span {
+    position: absolute;
+    transform: translateX(-50%);
+    line-height: calc(var(--tick-size) * 1.8);
+  }
+  body.hide-labels #ticks { display: none; }
+
+  /* Big phase readout — overlays the full-screen gradient bar */
+  #readout {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    pointer-events: none;
+  }
+  #phase {
+    font-size: var(--readout-size);
+    font-weight: 700;
+    line-height: 1;
+    letter-spacing: 0.02em;
+    font-variant-numeric: tabular-nums;
+    color: #fff;
+    text-shadow:
+      0 0 6px rgba(0,0,0,0.9),
+      0 0 18px rgba(0,0,0,0.7),
+      0 2px 4px rgba(0,0,0,0.9);
+  }
+  #phase .unit {
+    font-size: 0.35em;
+    color: rgba(255,255,255,0.85);
+    margin-left: 0.15em;
+    vertical-align: 0.4em;
+  }
+  #sub {
+    font-size: 14px;
+    color: rgba(255,255,255,0.9);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    text-shadow: 0 0 6px rgba(0,0,0,0.9);
+  }
+  #sub b { color: #fff; font-weight: 700; }
+
+  /* Top-of-screen color reference (so video viewer can decode color → ms) */
+  #legend {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: calc(var(--tick-size) * 1.8);
+    display: grid;
+    grid-template-columns: repeat(10, 1fr);
+    font-size: calc(var(--tick-size) * 0.9);
+    font-family: 'Consolas', monospace;
+    color: rgba(255,255,255,0.85);
+    pointer-events: none;
+    text-shadow: 0 0 4px rgba(0,0,0,0.9);
+  }
+  #legend span {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  body.hide-labels #legend { display: none; }
+
+  /* Control panel */
+  #panel {
+    position: fixed;
+    top: 14px;
+    left: 14px;
+    background: var(--panel-bg);
+    border: 1px solid var(--panel-border);
+    border-radius: 10px;
+    padding: 12px 14px;
+    font-family: -apple-system, 'Segoe UI', Tahoma, sans-serif;
+    font-size: 13px;
+    min-width: 280px;
+    max-width: 340px;
+    backdrop-filter: blur(6px);
+    z-index: 10;
+    box-shadow: 0 6px 24px rgba(0,0,0,0.6);
+  }
+  #panel.collapsed .panel-body { display: none; }
+  .panel-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 10px;
+    gap: 8px;
+  }
+  .panel-header h1 {
+    font-size: 14px;
+    margin: 0;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+  }
+  .panel-header .actions-top {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+  }
+  .panel-header a, .panel-header button {
+    background: transparent;
+    color: var(--fg);
+    border: 1px solid var(--panel-border);
+    border-radius: 6px;
+    padding: 2px 8px;
+    cursor: pointer;
+    font-size: 12px;
+    text-decoration: none;
+    font-family: inherit;
+  }
+  .panel-header a { color: #ff4081; }
+  .panel-header button:hover, .panel-header a:hover { background: rgba(255,255,255,0.08); }
+
+  .row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin: 8px 0;
+  }
+  .row label {
+    flex: 0 0 110px;
+    color: #bbb;
+  }
+  .row input[type="range"] {
+    flex: 1;
+    accent-color: #ff4081;
+  }
+  .row select, .row input[type="number"] {
+    background: #111;
+    color: var(--fg);
+    border: 1px solid var(--panel-border);
+    border-radius: 4px;
+    padding: 3px 6px;
+    font-size: 12px;
+    font-family: inherit;
+  }
+  .row select { flex: 1; }
+  .row input[type="number"] { width: 72px; }
+  .row .val {
+    flex: 0 0 56px;
+    text-align: right;
+    color: #ff4081;
+    font-variant-numeric: tabular-nums;
+    font-size: 12px;
+  }
+  .checks {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px 12px;
+    margin-top: 8px;
+  }
+  .checks label {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: #ddd;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .actions {
+    display: flex;
+    gap: 8px;
+    margin-top: 10px;
+    flex-wrap: wrap;
+  }
+  .actions button {
+    flex: 1;
+    background: #1a1a1a;
+    color: var(--fg);
+    border: 1px solid var(--panel-border);
+    border-radius: 6px;
+    padding: 6px 10px;
+    cursor: pointer;
+    font-size: 12px;
+    font-family: inherit;
+  }
+  .actions button:hover { background: #262626; }
+  .actions button.primary {
+    background: #ff4081;
+    border-color: #ff4081;
+    color: #fff;
+  }
+  .hint {
+    margin-top: 10px;
+    font-size: 11px;
+    color: #888;
+    line-height: 1.5;
+  }
+  .hint b { color: #ccc; font-weight: 600; }
+  .hint kbd {
+    background: #222;
+    border: 1px solid #444;
+    border-radius: 3px;
+    padding: 0 4px;
+    font-size: 10px;
+    font-family: monospace;
+  }
+</style>
+</head>
+<body>
+
+<div id="stage">
+  <div id="bar-wrap">
+    <div id="bar"></div>
+    <div id="legend"></div>
+    <div id="echo"></div>
+    <div id="indicator"></div>
+    <div id="ticks"></div>
+  </div>
+  <div id="readout">
+    <div id="phase">0<span class="unit">ms</span></div>
+    <div id="sub">Period <b id="sub-period">1000</b> ms · NTP-synced phase</div>
+  </div>
+</div>
+
+<div id="panel">
+  <div class="panel-header">
+    <h1>Latency Sweep</h1>
+    <div class="actions-top">
+      <a href="index.html" title="Back to timer">← timer</a>
+      <a href="calculator.html" title="Diff calculator">Δ calc</a>
+      <button id="toggle-panel" title="Collapse (H)">−</button>
+    </div>
+  </div>
+  <div class="panel-body">
+    <div class="row">
+      <label>Period</label>
+      <select id="period">
+        <option value="500">500 ms — for ping &lt; 500 ms</option>
+        <option value="1000" selected>1000 ms — for ping &lt; 1 s</option>
+        <option value="2000">2000 ms — for ping &lt; 2 s</option>
+        <option value="5000">5000 ms — for ping &lt; 5 s</option>
+      </select>
+    </div>
+    <div class="row">
+      <label>Direction</label>
+      <select id="direction">
+        <option value="ltr" selected>Left → right (wraps)</option>
+        <option value="bounce">Bounce (ping-pong)</option>
+      </select>
+    </div>
+    <div class="row">
+      <label>Readout size</label>
+      <input type="range" id="readout-size" min="40" max="480" step="4" value="200">
+      <span class="val" id="readout-size-val">200</span>
+    </div>
+    <div class="row">
+      <label>Label size</label>
+      <input type="range" id="tick-size" min="8" max="48" step="1" value="11">
+      <span class="val" id="tick-size-val">11</span>
+    </div>
+    <div class="row">
+      <label>Echo (est. ping)</label>
+      <input type="range" id="echo-ms" min="0" max="1000" step="10" value="0">
+      <span class="val" id="echo-val">0 ms</span>
+    </div>
+    <div class="checks">
+      <label><input type="checkbox" id="show-echo" checked> Show echo marker</label>
+      <label><input type="checkbox" id="hide-labels"> Hide labels</label>
+      <label><input type="checkbox" id="hide-cursor"> Hide cursor</label>
+      <label><input type="checkbox" id="hide-readout"> Hide ms readout</label>
+    </div>
+    <div class="actions">
+      <button id="fullscreen" class="primary">Fullscreen</button>
+    </div>
+    <div class="hint">
+      <b>How to use:</b> both people open this page (any device with NTP-synced
+      clock — most modern phones / PCs). Point your camera at the screen, or
+      share the window. The other side compares your indicator position in
+      their video to their own indicator — the phase offset in ms is the
+      end-to-end latency from you → them.
+      <br><br>
+      Drag <b>Echo (est. ping)</b> to overlay a ghost marker at where your
+      sweep "should be" after that many ms of delay — once it lines up with
+      what you see in the remote video, that's your ping.
+      <br><br>
+      <kbd>F</kbd> fullscreen · <kbd>H</kbd> hide panel · <kbd>L</kbd> labels ·
+      <kbd>+</kbd>/<kbd>-</kbd> text size · <kbd>[</kbd>/<kbd>]</kbd> period
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const stage = document.getElementById('stage');
+  const bar = document.getElementById('bar');
+  const indicator = document.getElementById('indicator');
+  const echo = document.getElementById('echo');
+  const ticksEl = document.getElementById('ticks');
+  const legendEl = document.getElementById('legend');
+  const phaseEl = document.getElementById('phase');
+  const subPeriodEl = document.getElementById('sub-period');
+  const readoutEl = document.getElementById('readout');
+  const panel = document.getElementById('panel');
+
+  const ctrl = {
+    period: document.getElementById('period'),
+    direction: document.getElementById('direction'),
+    readoutSize: document.getElementById('readout-size'),
+    readoutSizeVal: document.getElementById('readout-size-val'),
+    tickSize: document.getElementById('tick-size'),
+    tickSizeVal: document.getElementById('tick-size-val'),
+    echoMs: document.getElementById('echo-ms'),
+    echoVal: document.getElementById('echo-val'),
+    showEcho: document.getElementById('show-echo'),
+    hideLabels: document.getElementById('hide-labels'),
+    hideCursor: document.getElementById('hide-cursor'),
+    hideReadout: document.getElementById('hide-readout'),
+    fullscreen: document.getElementById('fullscreen'),
+    togglePanel: document.getElementById('toggle-panel'),
+  };
+
+  const STORAGE_KEY = 'latencySweepSettings';
+
+  function save() {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({
+        period: ctrl.period.value,
+        direction: ctrl.direction.value,
+        readoutSize: ctrl.readoutSize.value,
+        tickSize: ctrl.tickSize.value,
+        echoMs: ctrl.echoMs.value,
+        showEcho: ctrl.showEcho.checked,
+        hideLabels: ctrl.hideLabels.checked,
+        hideCursor: ctrl.hideCursor.checked,
+        hideReadout: ctrl.hideReadout.checked,
+      }));
+    } catch(e) {}
+  }
+
+  function load() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return;
+      const s = JSON.parse(raw);
+      if (s.period)    ctrl.period.value = s.period;
+      if (s.direction) ctrl.direction.value = s.direction;
+      if (s.readoutSize != null) ctrl.readoutSize.value = s.readoutSize;
+      if (s.tickSize != null) ctrl.tickSize.value = s.tickSize;
+      if (s.echoMs != null) ctrl.echoMs.value = s.echoMs;
+      ctrl.showEcho.checked   = s.showEcho !== false;
+      ctrl.hideLabels.checked = !!s.hideLabels;
+      ctrl.hideCursor.checked = !!s.hideCursor;
+      ctrl.hideReadout.checked = !!s.hideReadout;
+    } catch(e) {}
+  }
+
+  function buildTicks() {
+    const period = parseInt(ctrl.period.value, 10);
+    ticksEl.innerHTML = '';
+    legendEl.innerHTML = '';
+    // 11 ticks: 0, period/10, 2*period/10, ..., period
+    for (let i = 0; i <= 10; i++) {
+      const t = document.createElement('span');
+      t.style.left = (i * 10) + '%';
+      t.textContent = Math.round(i * period / 10);
+      ticksEl.appendChild(t);
+    }
+    // 10 legend cells centered in each color block
+    for (let i = 0; i < 10; i++) {
+      const c = document.createElement('span');
+      c.textContent = Math.round(i * period / 10) + '–' + Math.round((i + 1) * period / 10);
+      legendEl.appendChild(c);
+    }
+    subPeriodEl.textContent = period;
+  }
+
+  function applyStyle() {
+    document.body.classList.toggle('hide-cursor', ctrl.hideCursor.checked);
+    document.body.classList.toggle('hide-labels', ctrl.hideLabels.checked);
+    document.body.classList.toggle('show-echo', ctrl.showEcho.checked);
+    readoutEl.style.visibility = ctrl.hideReadout.checked ? 'hidden' : 'visible';
+    ctrl.echoVal.textContent = ctrl.echoMs.value + ' ms';
+    document.documentElement.style.setProperty('--readout-size', ctrl.readoutSize.value + 'px');
+    ctrl.readoutSizeVal.textContent = ctrl.readoutSize.value;
+    document.documentElement.style.setProperty('--tick-size', ctrl.tickSize.value + 'px');
+    ctrl.tickSizeVal.textContent = ctrl.tickSize.value;
+  }
+
+  // Map a ms-within-period value to a 0..1 position on the bar, given direction.
+  // - 'ltr': linear 0..period → 0..1, wraps at edge
+  // - 'bounce': 0..period/2 → 0..1, period/2..period → 1..0 (ping-pong)
+  function phaseToPos(msInPeriod, period, direction) {
+    if (direction === 'bounce') {
+      const half = period / 2;
+      return msInPeriod < half
+        ? msInPeriod / half
+        : 1 - (msInPeriod - half) / half;
+    }
+    return msInPeriod / period;
+  }
+
+  function loop() {
+    const period = parseInt(ctrl.period.value, 10);
+    const direction = ctrl.direction.value;
+    // Use wall clock so two endpoints stay in lockstep via NTP.
+    const ms = Date.now() % period;
+
+    const w = window.innerWidth;
+    const pos = phaseToPos(ms, period, direction) * w;
+    indicator.style.transform = `translateX(${pos - 2}px)`;
+
+    if (ctrl.showEcho.checked) {
+      const echoMs = parseInt(ctrl.echoMs.value, 10);
+      const echoPhase = (ms + period - (echoMs % period)) % period;
+      const echoPos = phaseToPos(echoPhase, period, direction) * w;
+      echo.style.transform = `translateX(${echoPos - 1.5}px)`;
+    }
+
+    phaseEl.innerHTML = String(ms).padStart(4, '0') + '<span class="unit">ms</span>';
+
+    requestAnimationFrame(loop);
+  }
+
+  function toggleFullscreen() {
+    if (!document.fullscreenElement) document.documentElement.requestFullscreen?.();
+    else document.exitFullscreen?.();
+  }
+
+  // Wire controls
+  ctrl.period.addEventListener('change', () => { buildTicks(); save(); });
+  ctrl.direction.addEventListener('change', save);
+  ctrl.readoutSize.addEventListener('input', () => { applyStyle(); save(); });
+  ctrl.tickSize.addEventListener('input', () => { applyStyle(); save(); });
+  ctrl.echoMs.addEventListener('input', () => { applyStyle(); save(); });
+  ctrl.showEcho.addEventListener('change', () => { applyStyle(); save(); });
+  ctrl.hideLabels.addEventListener('change', () => { applyStyle(); save(); });
+  ctrl.hideCursor.addEventListener('change', () => { applyStyle(); save(); });
+  ctrl.hideReadout.addEventListener('change', () => { applyStyle(); save(); });
+  ctrl.fullscreen.addEventListener('click', toggleFullscreen);
+  ctrl.togglePanel.addEventListener('click', () => {
+    panel.classList.toggle('collapsed');
+    ctrl.togglePanel.textContent = panel.classList.contains('collapsed') ? '+' : '−';
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+    switch (e.key) {
+      case 'f': case 'F': toggleFullscreen(); break;
+      case 'h': case 'H':
+        panel.classList.toggle('collapsed');
+        ctrl.togglePanel.textContent = panel.classList.contains('collapsed') ? '+' : '−';
+        break;
+      case 'l': case 'L':
+        ctrl.hideLabels.checked = !ctrl.hideLabels.checked;
+        applyStyle(); save();
+        break;
+      case '+': case '=':
+        ctrl.readoutSize.value = Math.min(parseInt(ctrl.readoutSize.value, 10) + 8, parseInt(ctrl.readoutSize.max, 10));
+        applyStyle(); save();
+        break;
+      case '-': case '_':
+        ctrl.readoutSize.value = Math.max(parseInt(ctrl.readoutSize.value, 10) - 8, parseInt(ctrl.readoutSize.min, 10));
+        applyStyle(); save();
+        break;
+      case ']': {
+        const opts = Array.from(ctrl.period.options).map(o => o.value);
+        const i = opts.indexOf(ctrl.period.value);
+        ctrl.period.value = opts[Math.min(i + 1, opts.length - 1)];
+        buildTicks(); save();
+        break;
+      }
+      case '[': {
+        const opts = Array.from(ctrl.period.options).map(o => o.value);
+        const i = opts.indexOf(ctrl.period.value);
+        ctrl.period.value = opts[Math.max(i - 1, 0)];
+        buildTicks(); save();
+        break;
+      }
+    }
+  });
+
+  load();
+  applyStyle();
+  buildTicks();
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
